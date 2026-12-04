@@ -66,6 +66,8 @@ Tabel tidak perlu dibuat manual — website akan membuatnya otomatis saat pertam
    [database]
    url = "postgresql://postgres.abcdefgh:PasswordDatabase@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
    ```
+   - **Penting:** baris `password` dan `password_view` harus di **atas** baris `[database]`. Kalau password belum diatur,
+     website otomatis **dikunci** (tidak bisa dibuka siapa pun) sampai password diisi.
    - `password` = untuk tim yang boleh **mengubah** data (editor).
    - `password_view` = untuk akun **lihat saja** (view only): bisa melihat semua halaman & download Excel,
      tapi tidak bisa menambah/mengubah/menghapus data atau upload. Boleh dihapus kalau tidak perlu.

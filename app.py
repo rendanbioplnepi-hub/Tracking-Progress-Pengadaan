@@ -4,6 +4,7 @@ Jalankan di laptop:   streamlit run app.py
 Password & alamat database diatur di .streamlit/secrets.toml (lihat README).
 """
 import hashlib
+import hmac
 import io
 from datetime import date
 
@@ -20,7 +21,7 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
-VERSI_KODE = "4 Des 2026 · v9"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+VERSI_KODE = "4 Des 2026 · v10"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
 
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
@@ -44,19 +45,26 @@ def login():
     if st.session_state.get("masuk"):
         return True
     T.banner("📋 Tracking Progress Pengadaan Biomassa", "Rendan & Laksdan Biomassa · masuk untuk mulai", "hijau")
-    pw_benar = rahasia("password")
-    pw_lihat = rahasia("password_view")  # password akun "lihat saja" (opsional)
+    # password juga dicari di bawah [database], kalau baris password tidak sengaja ditaruh di bawah judul itu
+    pw_benar = rahasia("password") or rahasia("database.password")
+    pw_lihat = rahasia("password_view") or rahasia("database.password_view")  # akun "lihat saja" (opsional)
+    pw_benar = str(pw_benar).strip() if pw_benar else None
+    pw_lihat = str(pw_lihat).strip() if pw_lihat else None
+    if not pw_benar:
+        # AMAN: tanpa password di Secrets, website DIKUNCI (tidak pernah terbuka tanpa password)
+        st.error("🔒 Website dikunci karena password belum diatur di **Secrets**. Admin: buka share.streamlit.io → "
+                 "app ini → ⋮ → **Settings → Secrets**, lalu tulis `password = \"...\"` di **baris paling atas** "
+                 "(di atas `[database]`), simpan, dan tunggu ±1 menit.")
+        st.stop()
     with st.form("login"):
         nama = st.text_input("Nama Anda (wajib)", placeholder="misal: Aidah",
                              help="Dicatat di Riwayat Update setiap kali Anda mengubah data.")
         pw = st.text_input("Password", type="password")
         ok = st.form_submit_button("Masuk", type="primary")
-    if pw_benar is None:
-        st.warning("Password belum diatur di Secrets. Untuk sementara website terbuka tanpa password.")
     if ok:
-        if pw_benar is None or pw == pw_benar:
+        if hmac.compare_digest(pw.encode(), pw_benar.encode()):
             peran = "editor"
-        elif pw_lihat and pw == pw_lihat:
+        elif pw_lihat and hmac.compare_digest(pw.encode(), pw_lihat.encode()):
             peran = "view"
         else:
             peran = None
