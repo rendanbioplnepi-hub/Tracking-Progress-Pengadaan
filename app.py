@@ -21,7 +21,7 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
-VERSI_KODE = "4 Des 2026 · v10"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+VERSI_KODE = "4 Des 2026 · v11"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
 
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
@@ -57,7 +57,7 @@ def login():
                  "(di atas `[database]`), simpan, dan tunggu ±1 menit.")
         st.stop()
     with st.form("login"):
-        nama = st.text_input("Nama Anda (wajib)", placeholder="misal: Aidah",
+        nama = st.text_input("Nama Anda (wajib)",
                              help="Dicatat di Riwayat Update setiap kali Anda mengubah data.")
         pw = st.text_input("Password", type="password")
         ok = st.form_submit_button("Masuk", type="primary")
