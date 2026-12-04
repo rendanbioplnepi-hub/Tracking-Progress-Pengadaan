@@ -20,7 +20,7 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
-VERSI_KODE = "4 Des 2026 · v8"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+VERSI_KODE = "4 Des 2026 · v9"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
 
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
@@ -219,7 +219,7 @@ def tabel_filter(t: pd.DataFrame, kunci: str, tinggi: int = 430) -> pd.DataFrame
             gb.configure_column(k, filter="agNumberColumnFilter", type=["numericColumn"])
     lebar = {"Status": 175, "Metode Pengadaan": 175, "PLTU / Lokasi": 190, "Jenis Biomassa": 170,
              "Nama Pekerjaan (Non Molekul)": 200, "Mitra Pemasok": 200, "Keterangan Pengadaan": 240,
-             "Progress Pengadaan": 190}
+             "Progress Pengadaan": 190, "Catatan": 200}
     for k, w in lebar.items():
         if k in t.columns:
             gb.configure_column(k, width=w, minWidth=w)
@@ -257,12 +257,17 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
         urut = ["tanggal_kontrak"] if judul_kartu.startswith(("Terkontrak", "Volume")) else ["tanggal_nodin_rks"]
         x = x.sort_values(urut + ["id"], ascending=False, na_position="last")
         t = x[[k for k in KOLOM_RINCIAN if k in x.columns]].copy()
+        t.insert(3, "catatan", ["Belum ada PIC Pengadaan" if st_ == "Proses Pengadaan" and not olah.teks(p) else ""
+                                for st_, p in zip(x["status"], x["pic_pengadaan"])])
         t["status"] = t["status"].map(T.label_status)
         for k in ("tanggal_nodin_rks", "due_date", "tanggal_kontrak"):
             t[k] = t[k].map(_tgl_teks)
         for k in ("id", "tahun", "hari"):
             t[k] = pd.to_numeric(t[k], errors="coerce").astype("Int64")
-        t = kosongkan_teks(t).rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari"})
+        if not t["catatan"].any():
+            t = t.drop(columns=["catatan"])
+        t = kosongkan_teks(t).rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari",
+                                                        "catatan": "Catatan"})
         st.caption("Ketik di kotak bawah judul kolom untuk memfilter (misal PLTU, metode, PIC), atau klik ☰ di judul "
                    "kolom untuk pilihan filter lain. Klik judul kolom untuk mengurutkan.")
         lolos = tabel_filter(t, f"grid_{judul_kartu}")
@@ -310,19 +315,19 @@ def halaman_ringkasan():
 
     def persen(x):
         return f"{x / n:.0%} dari total" if n else ""
-    proses = int(jml.get("Proses RKS", 0) + jml.get("Proses Pengadaan", 0))
     gb_ = int(jml.get("Gagal", 0) + jml.get("Batal", 0))
     n_hold = int(jml.get("Hold", 0))
     vol_kontrak = pd.to_numeric(DF["volume_kontrak"], errors="coerce")
     hari_ini = pd.Timestamp(date.today())
     lewat_due = DF[(DF["status"] == "Proses Pengadaan") & (pd.to_datetime(DF["due_date"], errors="coerce") < hari_ini)]
     n_cek = int(jml.get("Perlu Dicek", 0))
+    tanpa_pic = DF[(DF["status"] == "Proses Pengadaan") & DF["pic_pengadaan"].map(lambda v: not olah.teks(v))]
     baris1 = [
         ("Total Pengadaan", n, "#0F5C46", LABEL_FILTER, DF),
         ("Proses RKS", int(jml.get("Proses RKS", 0)), K.STATUS_WARNA["Proses RKS"], "On Progress di Rendan",
          DF[DF["status"] == "Proses RKS"]),
         ("Proses Pengadaan", int(jml.get("Proses Pengadaan", 0)), K.STATUS_WARNA["Proses Pengadaan"],
-         f"{proses} total masih proses", DF[DF["status"] == "Proses Pengadaan"]),
+         f"{len(tanpa_pic)} belum ada PIC", DF[DF["status"] == "Proses Pengadaan"]),
         ("Terkontrak", int(jml.get("Terkontrak", 0)), K.STATUS_WARNA["Terkontrak"], persen(jml.get("Terkontrak", 0)),
          DF[DF["status"] == "Terkontrak"]),
         ("Hold", n_hold, K.STATUS_WARNA["Hold"], "ditunda (On Hold / Others di RKS)", DF[DF["status"] == "Hold"]),
@@ -331,6 +336,7 @@ def halaman_ringkasan():
         ("Gagal / Batal", gb_, K.STATUS_WARNA["Gagal"], persen(gb_), DF[DF["status"].isin(["Gagal", "Batal"])]),
         ("Volume Terkontrak", fmt_angka(vol_kontrak[DF["status"] == "Terkontrak"].sum()), "#B45309", "MT",
          DF[(DF["status"] == "Terkontrak") & vol_kontrak.notna()]),
+        ("Belum Ada PIC", len(tanpa_pic), "#0E7490", "masuk proses pengadaan, PIC belum diisi", tanpa_pic),
         ("Perlu Dicek", n_cek, "#B91C1C", "belum ada kabar / belum ada di Monitoring RKS", DF[DF["status"] == "Perlu Dicek"]),
         ("Lewat Due Date", len(lewat_due), "#9333EA", "proses pengadaan melewati due date", lewat_due),
     ]
