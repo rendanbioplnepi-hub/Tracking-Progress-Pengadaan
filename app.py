@@ -203,16 +203,69 @@ def kosongkan_teks(t: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
+def _isi_kosong(v, ganti="(Kosong)"):
+    return v if isinstance(v, str) and v.strip() else ganti
+
+
+def saring_rincian(x: pd.DataFrame, kunci: str) -> pd.DataFrame:
+    """Filter (multiselect) untuk tabel rincian: PLTU, metode, genco, jenis, PIC, status, tahun."""
+    x = x.copy()
+    x["_pltu"] = x["pltu"].map(lambda v: _isi_kosong(v).strip().upper() if isinstance(v, str) and v.strip() else
+                               "(Kosong)")
+    x["_pic"] = x["pic_pengadaan"].map(lambda v: olah.pecah_pic(v) or ["(Belum ada PIC)"])
+    x["_picr"] = x.apply(lambda r: olah.pecah_pic(r["pic_rks"]) or [olah.label_pic_kosong(r, "pic_rks")], axis=1)
+    pilihan = [
+        ("Metode / Kategori", "Metode / Kategori", False),
+        ("PLTU / Lokasi", "_pltu", False),
+        ("Genco", "genco", False),
+        ("Jenis Biomassa", "jenis_biomassa", False),
+        ("PIC Pengadaan", "_pic", True),
+        ("PIC RKS", "_picr", True),
+        ("Status", "status", False),
+        ("Progress Pengadaan", "tahapan", False),
+        ("Tahun", "tahun", False),
+    ]
+    with st.expander("🔎 Filter rincian (PLTU, metode, genco, PIC, …)", expanded=True):
+        kol = st.columns(3)
+        m = pd.Series(True, index=x.index)
+        for i, (label, k, daftar) in enumerate(pilihan):
+            if daftar:
+                opsi = sorted({p for lst in x[k] for p in lst})
+            else:
+                nilai = x[k].map(lambda v: "(Kosong)" if v is None or (isinstance(v, float) and pd.isna(v)) or v == ""
+                                 else (int(v) if isinstance(v, float) and v.is_integer() else v))
+                opsi = sorted(nilai.astype(str).unique())
+            if len(opsi) <= 1:
+                continue
+            pilih = kol[i % 3].multiselect(label, opsi, key=f"{kunci}_{k}", placeholder="Semua")
+            if pilih:
+                if daftar:
+                    m &= x[k].map(lambda lst: any(p in pilih for p in lst))
+                else:
+                    m &= nilai.astype(str).isin(pilih)
+        cari_r = st.text_input("Cari teks (mitra, nomor nodin/kontrak, keterangan, …)", key=f"{kunci}_cari")
+        if cari_r.strip():
+            gab = x[[c for c in KOLOM_RINCIAN + ["nomor_nodin_rks", "nomor_kontrak", "calon_penyedia"] if c in x.columns]] \
+                .astype(str).agg(" ".join, axis=1).str.lower()
+            m &= gab.str.contains(cari_r.strip().lower(), regex=False)
+    return x[m].drop(columns=["_pltu", "_pic", "_picr"])
+
+
 def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
     """Jendela pop-up berisi daftar pengadaan di balik angka kartu."""
     @st.dialog(f"🔍 Rincian: {judul_kartu}", width="large")
     def _isi():
-        st.caption(f"Filter: {LABEL_FILTER} · **{len(d)} pengadaan**")
         if d.empty:
+            st.caption(f"Filter: {LABEL_FILTER} · **0 pengadaan**")
             st.info("Tidak ada pengadaan di sini.")
             return
         x = d.copy()
         x["Metode / Kategori"] = x["metode"].where(x["kategori"] == "Molekul", x["kategori"]).fillna("(Belum diisi)")
+        x = saring_rincian(x, f"rf_{judul_kartu}")
+        st.caption(f"Filter di samping kiri: {LABEL_FILTER} · **{len(x)} dari {len(d)} pengadaan**")
+        if x.empty:
+            st.info("Tidak ada pengadaan yang cocok dengan filter.")
+            return
         vol = pd.to_numeric(x["volume_kontrak"], errors="coerce")
         x["_vol"] = vol.where(x["status"] == "Terkontrak")
         x["_volp"] = pd.to_numeric(x["volume_pengadaan"], errors="coerce")
@@ -227,19 +280,15 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
             r.loc["TOTAL"] = r.sum()
             st.dataframe(r.style.format({k: fmt_angka for k in r.columns}), use_container_width=True)
         with c2:
-            kol_pic = "pic_pengadaan" if x["pic_pengadaan"].notna().any() else "pic_rks"
-            st.markdown("**Per PIC Pengadaan**" if kol_pic == "pic_pengadaan" else "**Per PIC RKS** (belum ada PIC Pengadaan)")
-            pic = x.assign(PIC=x[kol_pic].map(olah.pecah_pic)).explode("PIC")
-            pic["PIC"] = pic["PIC"].fillna("(Belum ada PIC)")
+            st.markdown("**Per PIC Pengadaan**")
+            pic = x.assign(PIC=x["pic_pengadaan"].map(olah.pecah_pic)).explode("PIC")
+            pic["PIC"] = pic["PIC"].fillna("(Belum ada PIC Pengadaan)")
             rp = pic.groupby("PIC").size().sort_values(ascending=False).rename("Jumlah").to_frame()
             if x["status"].nunique() > 1:
                 rp = rp.join(pd.crosstab(pic["PIC"], pic["status"].map(T.label_status)))
-            st.dataframe(rp, use_container_width=True)
-        cari_r = st.text_input("Cari di daftar ini (PLTU, mitra, PIC…)", key=f"cari_rinci_{judul_kartu}")
+            st.dataframe(rp, use_container_width=True,
+                         column_config={"PIC": st.column_config.TextColumn(width="medium")})
         t = x[[k for k in KOLOM_RINCIAN if k in x.columns]].copy()
-        if cari_r.strip():
-            gab = t.astype(str).agg(" ".join, axis=1).str.lower()
-            t = t[gab.str.contains(cari_r.strip().lower(), regex=False)]
         urut = ["tanggal_kontrak"] if judul_kartu.startswith(("Terkontrak", "Volume")) else ["tanggal_nodin_rks"]
         t = t.sort_values(urut + ["id"], ascending=False, na_position="last")
         t["status"] = t["status"].map(T.label_status)
@@ -252,7 +301,7 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
             cfg[K.LABEL[k]] = st.column_config.NumberColumn(format="localized")
         st.dataframe(t.rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari"}), hide_index=True,
                      use_container_width=True, height=420, column_config=cfg)
-        st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d),
+        st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d[d["id"].isin(t["id"])]),
                            file_name=f"Rincian_{judul_kartu.replace(' ', '_').replace('/', '')}_{date.today():%Y%m%d}.xlsx")
         if BISA_EDIT:
             st.caption("Untuk mengubah data, pakai menu **📋 Tracking** atau **✏️ Tambah / Ubah** (cari dengan ID di atas).")
@@ -519,13 +568,14 @@ def halaman_pic():
     t = ekspor.rekap_pic(DF, kol)
     kosong_status = [s for s in K.STATUS_URUT if s in t.columns and t[s].sum() == 0]
     tampil = t.drop(columns=kosong_status)
-    st.dataframe(T.warnai_status(tampil), hide_index=True, use_container_width=True)
+    st.dataframe(T.warnai_status(tampil), hide_index=True, use_container_width=True,
+                 column_config={"PIC": st.column_config.TextColumn(width="large")})
 
     panjang = t.melt(id_vars=["PIC"], value_vars=[s for s in K.STATUS_URUT if s in t.columns],
                      var_name="Status", value_name="Jumlah")
     panjang = panjang[panjang["Jumlah"] > 0]
     ch = alt.Chart(panjang).mark_bar().encode(
-        y=alt.Y("PIC:N", sort=t["PIC"].tolist(), title=None),
+        y=alt.Y("PIC:N", sort=t["PIC"].tolist(), title=None, axis=alt.Axis(labelLimit=260)),
         x=alt.X("Jumlah:Q", title="Jumlah pengadaan"),
         color=alt.Color("Status:N", scale=alt.Scale(domain=list(K.STATUS_WARNA), range=list(K.STATUS_WARNA.values()))),
         order=alt.Order("Status:N"),
@@ -535,8 +585,9 @@ def halaman_pic():
     T.judul("Daftar pengadaan per PIC", "#7C3AED")
     pic = st.selectbox("Pilih PIC", t["PIC"].tolist())
     if pic:
-        if pic == "(Belum ada PIC)":
+        if pic.startswith("("):
             d = DF[DF[kol].isna()]
+            d = d[[olah.label_pic_kosong(r, kol) == pic for r in d.to_dict("records")]]
         else:
             d = DF[DF[kol].fillna("").map(lambda x: pic in olah.pecah_pic(x))]
         d = d.assign(status=d["status"].map(T.label_status))

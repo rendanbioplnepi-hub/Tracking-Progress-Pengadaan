@@ -25,8 +25,8 @@ def rekap_pic(df: pd.DataFrame, kolom_pic: str) -> pd.DataFrame:
     """Jumlah pengadaan per PIC per status. PIC ganda ('A/B') dihitung untuk masing-masing."""
     baris = []
     for r in df.to_dict("records"):
-        for p in olah.pecah_pic(r.get(kolom_pic)) or ["(Belum ada PIC)"]:
-            baris.append({"PIC": p, "status": r["status"], "hari": r.get("hari"),
+        for p in olah.pecah_pic(r.get(kolom_pic)) or [olah.label_pic_kosong(r, kolom_pic)]:
+            baris.append({"PIC": p, "status": r["status"], "hari": r.get("hari"), "tahap_rks": olah.tahap_rks(r),
                           "vol": olah.angka(r.get("volume_kontrak")) or 0})
     if not baris:
         return pd.DataFrame(columns=["PIC", "Total"])
@@ -37,6 +37,11 @@ def rekap_pic(df: pd.DataFrame, kolom_pic: str) -> pd.DataFrame:
             t[s] = 0
     t = t[K.STATUS_URUT]
     t.insert(0, "Total", t.sum(axis=1))
+    if kolom_pic == "pic_rks":
+        # posisi RKS (Rendan): sudah selesai (Sent to Laksdan) atau masih di Rendan
+        rks = pd.crosstab(b["PIC"], b["tahap_rks"])
+        for i, k in enumerate(["RKS Selesai", "Masih di Rendan"], start=1):
+            t.insert(i, k, rks[k] if k in rks.columns else 0)
     t["Volume Terkontrak (MT)"] = b.groupby("PIC")["vol"].sum()
     ter = b[b["status"] == "Terkontrak"].copy()
     ter["hari"] = pd.to_numeric(ter["hari"], errors="coerce")
