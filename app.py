@@ -20,6 +20,8 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
+VERSI_KODE = "4 Des 2026 · v8"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
 
@@ -128,6 +130,7 @@ DATA = olah.lengkapi(muat_data(ENGINE, versi_data()))
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown(f"## 🌿 Tracking Pengadaan\nHalo, **{NAMA}** 👋")
+    st.caption(f"Versi kode: {VERSI_KODE}")
     st.markdown('<span style="background:#FFFFFF;color:#0B5D45;border-radius:999px;padding:3px 12px;font-weight:700;'
                 f'font-size:0.85rem">{"✏️ Editor (bisa ubah data)" if BISA_EDIT else "👁️ Lihat saja (view only)"}</span>',
                 unsafe_allow_html=True)
@@ -203,52 +206,42 @@ def kosongkan_teks(t: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
-def _isi_kosong(v, ganti="(Kosong)"):
-    return v if isinstance(v, str) and v.strip() else ganti
+def tabel_filter(t: pd.DataFrame, kunci: str, tinggi: int = 430) -> pd.DataFrame:
+    """Tabel dengan filter di setiap judul kolom (seperti filter Excel). Mengembalikan baris yang lolos filter."""
+    from st_aggrid import AgGrid, GridOptionsBuilder
+
+    gb = GridOptionsBuilder.from_dataframe(t)
+    gb.configure_default_column(filter="agTextColumnFilter", floatingFilter=True, sortable=True, resizable=True,
+                                minWidth=110, suppressHeaderMenuButton=False,
+                                filterParams={"buttons": ["reset"], "maxNumConditions": 1})
+    for k in t.columns:
+        if pd.api.types.is_numeric_dtype(t[k]):
+            gb.configure_column(k, filter="agNumberColumnFilter", type=["numericColumn"])
+    lebar = {"Status": 175, "Metode Pengadaan": 175, "PLTU / Lokasi": 190, "Jenis Biomassa": 170,
+             "Nama Pekerjaan (Non Molekul)": 200, "Mitra Pemasok": 200, "Keterangan Pengadaan": 240,
+             "Progress Pengadaan": 190}
+    for k, w in lebar.items():
+        if k in t.columns:
+            gb.configure_column(k, width=w, minWidth=w)
+    if "ID" in t.columns:
+        gb.configure_column("ID", width=80, minWidth=70, pinned="left")
+    gb.configure_grid_options(enableCellTextSelection=True, ensureDomOrder=True,
+                              localeText={"filterOoo": "Filter…", "contains": "Mengandung", "equals": "Sama dengan",
+                                          "notContains": "Tidak mengandung", "startsWith": "Diawali",
+                                          "endsWith": "Diakhiri", "blank": "Kosong", "notBlank": "Tidak kosong",
+                                          "lessThan": "Kurang dari", "greaterThan": "Lebih dari",
+                                          "notEqual": "Tidak sama dengan", "resetFilter": "Reset",
+                                          "noRowsToShow": "Tidak ada data"})
+    hasil = AgGrid(t, gridOptions=gb.build(), height=tinggi, key=kunci, theme="streamlit",
+                   update_on=["filterChanged"], data_return_mode="FILTERED_AND_SORTED",
+                   show_toolbar=False, show_search=False, show_download_button=False)
+    data = hasil["data"] if hasil is not None and hasil["data"] is not None else t
+    return pd.DataFrame(data) if not isinstance(data, pd.DataFrame) else data
 
 
-def saring_rincian(x: pd.DataFrame, kunci: str) -> pd.DataFrame:
-    """Filter (multiselect) untuk tabel rincian: PLTU, metode, genco, jenis, PIC, status, tahun."""
-    x = x.copy()
-    x["_pltu"] = x["pltu"].map(lambda v: _isi_kosong(v).strip().upper() if isinstance(v, str) and v.strip() else
-                               "(Kosong)")
-    x["_pic"] = x["pic_pengadaan"].map(lambda v: olah.pecah_pic(v) or ["(Belum ada PIC)"])
-    x["_picr"] = x.apply(lambda r: olah.pecah_pic(r["pic_rks"]) or [olah.label_pic_kosong(r, "pic_rks")], axis=1)
-    pilihan = [
-        ("Metode / Kategori", "Metode / Kategori", False),
-        ("PLTU / Lokasi", "_pltu", False),
-        ("Genco", "genco", False),
-        ("Jenis Biomassa", "jenis_biomassa", False),
-        ("PIC Pengadaan", "_pic", True),
-        ("PIC RKS", "_picr", True),
-        ("Status", "status", False),
-        ("Progress Pengadaan", "tahapan", False),
-        ("Tahun", "tahun", False),
-    ]
-    with st.expander("🔎 Filter rincian (PLTU, metode, genco, PIC, …)", expanded=True):
-        kol = st.columns(3)
-        m = pd.Series(True, index=x.index)
-        for i, (label, k, daftar) in enumerate(pilihan):
-            if daftar:
-                opsi = sorted({p for lst in x[k] for p in lst})
-            else:
-                nilai = x[k].map(lambda v: "(Kosong)" if v is None or (isinstance(v, float) and pd.isna(v)) or v == ""
-                                 else (int(v) if isinstance(v, float) and v.is_integer() else v))
-                opsi = sorted(nilai.astype(str).unique())
-            if len(opsi) <= 1:
-                continue
-            pilih = kol[i % 3].multiselect(label, opsi, key=f"{kunci}_{k}", placeholder="Semua")
-            if pilih:
-                if daftar:
-                    m &= x[k].map(lambda lst: any(p in pilih for p in lst))
-                else:
-                    m &= nilai.astype(str).isin(pilih)
-        cari_r = st.text_input("Cari teks (mitra, nomor nodin/kontrak, keterangan, …)", key=f"{kunci}_cari")
-        if cari_r.strip():
-            gab = x[[c for c in KOLOM_RINCIAN + ["nomor_nodin_rks", "nomor_kontrak", "calon_penyedia"] if c in x.columns]] \
-                .astype(str).agg(" ".join, axis=1).str.lower()
-            m &= gab.str.contains(cari_r.strip().lower(), regex=False)
-    return x[m].drop(columns=["_pltu", "_pic", "_picr"])
+def _tgl_teks(v):
+    d = olah.tanggal(v)
+    return d.strftime("%d/%m/%Y") if d else ""
 
 
 def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
@@ -261,17 +254,31 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
             return
         x = d.copy()
         x["Metode / Kategori"] = x["metode"].where(x["kategori"] == "Molekul", x["kategori"]).fillna("(Belum diisi)")
-        x = saring_rincian(x, f"rf_{judul_kartu}")
-        st.caption(f"Filter di samping kiri: {LABEL_FILTER} · **{len(x)} dari {len(d)} pengadaan**")
+        urut = ["tanggal_kontrak"] if judul_kartu.startswith(("Terkontrak", "Volume")) else ["tanggal_nodin_rks"]
+        x = x.sort_values(urut + ["id"], ascending=False, na_position="last")
+        t = x[[k for k in KOLOM_RINCIAN if k in x.columns]].copy()
+        t["status"] = t["status"].map(T.label_status)
+        for k in ("tanggal_nodin_rks", "due_date", "tanggal_kontrak"):
+            t[k] = t[k].map(_tgl_teks)
+        for k in ("id", "tahun", "hari"):
+            t[k] = pd.to_numeric(t[k], errors="coerce").astype("Int64")
+        t = kosongkan_teks(t).rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari"})
+        st.caption("Ketik di kotak bawah judul kolom untuk memfilter (misal PLTU, metode, PIC), atau klik ☰ di judul "
+                   "kolom untuk pilihan filter lain. Klik judul kolom untuk mengurutkan.")
+        lolos = tabel_filter(t, f"grid_{judul_kartu}")
+        ids = set(pd.to_numeric(lolos["ID"], errors="coerce").dropna().astype(int)) if "ID" in lolos else set(x["id"])
+        x = x[x["id"].isin(ids)]
+        st.caption(f"Filter di samping kiri: {LABEL_FILTER} · **{len(x)} dari {len(d)} pengadaan** tampil")
+        st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d[d["id"].isin(ids)]),
+                           file_name=f"Rincian_{judul_kartu.replace(' ', '_').replace('/', '')}_{date.today():%Y%m%d}.xlsx")
         if x.empty:
-            st.info("Tidak ada pengadaan yang cocok dengan filter.")
             return
         vol = pd.to_numeric(x["volume_kontrak"], errors="coerce")
         x["_vol"] = vol.where(x["status"] == "Terkontrak")
         x["_volp"] = pd.to_numeric(x["volume_pengadaan"], errors="coerce")
         c1, c2 = st.columns(2)
         with c1:
-            st.markdown("**Per metode**")
+            st.markdown("**Per metode** (mengikuti filter tabel)")
             r = x.groupby("Metode / Kategori").agg(Jumlah=("id", "count"), **{"Vol Pengadaan (MT)": ("_volp", "sum"),
                                                                                "Vol Terkontrak (MT)": ("_vol", "sum")})
             if not (x["status"] == "Terkontrak").any():
@@ -280,7 +287,7 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
             r.loc["TOTAL"] = r.sum()
             st.dataframe(r.style.format({k: fmt_angka for k in r.columns}), use_container_width=True)
         with c2:
-            st.markdown("**Per PIC Pengadaan**")
+            st.markdown("**Per PIC Pengadaan** (mengikuti filter tabel)")
             pic = x.assign(PIC=x["pic_pengadaan"].map(olah.pecah_pic)).explode("PIC")
             pic["PIC"] = pic["PIC"].fillna("(Belum ada PIC Pengadaan)")
             rp = pic.groupby("PIC").size().sort_values(ascending=False).rename("Jumlah").to_frame()
@@ -288,21 +295,6 @@ def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
                 rp = rp.join(pd.crosstab(pic["PIC"], pic["status"].map(T.label_status)))
             st.dataframe(rp, use_container_width=True,
                          column_config={"PIC": st.column_config.TextColumn(width="medium")})
-        t = x[[k for k in KOLOM_RINCIAN if k in x.columns]].copy()
-        urut = ["tanggal_kontrak"] if judul_kartu.startswith(("Terkontrak", "Volume")) else ["tanggal_nodin_rks"]
-        t = t.sort_values(urut + ["id"], ascending=False, na_position="last")
-        t["status"] = t["status"].map(T.label_status)
-        t = kosongkan_teks(t)
-        cfg = {"ID": st.column_config.NumberColumn(format="%d"), "Tahun": st.column_config.NumberColumn(format="%d")}
-        for k in ("tanggal_nodin_rks", "due_date", "tanggal_kontrak"):
-            t[k] = pd.to_datetime(t[k], errors="coerce")
-            cfg[K.LABEL[k]] = st.column_config.DatetimeColumn(format="DD/MM/YYYY")
-        for k in ("volume_pengadaan", "volume_kontrak"):
-            cfg[K.LABEL[k]] = st.column_config.NumberColumn(format="localized")
-        st.dataframe(t.rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari"}), hide_index=True,
-                     use_container_width=True, height=420, column_config=cfg)
-        st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d[d["id"].isin(t["id"])]),
-                           file_name=f"Rincian_{judul_kartu.replace(' ', '_').replace('/', '')}_{date.today():%Y%m%d}.xlsx")
         if BISA_EDIT:
             st.caption("Untuk mengubah data, pakai menu **📋 Tracking** atau **✏️ Tambah / Ubah** (cari dengan ID di atas).")
     _isi()
@@ -319,25 +311,27 @@ def halaman_ringkasan():
     def persen(x):
         return f"{x / n:.0%} dari total" if n else ""
     proses = int(jml.get("Proses RKS", 0) + jml.get("Proses Pengadaan", 0))
-    gbh = int(jml.get("Gagal", 0) + jml.get("Batal", 0) + jml.get("Hold", 0))
+    gb_ = int(jml.get("Gagal", 0) + jml.get("Batal", 0))
+    n_hold = int(jml.get("Hold", 0))
     vol_kontrak = pd.to_numeric(DF["volume_kontrak"], errors="coerce")
     hari_ini = pd.Timestamp(date.today())
     lewat_due = DF[(DF["status"] == "Proses Pengadaan") & (pd.to_datetime(DF["due_date"], errors="coerce") < hari_ini)]
     n_cek = int(jml.get("Perlu Dicek", 0))
     baris1 = [
         ("Total Pengadaan", n, "#0F5C46", LABEL_FILTER, DF),
-        ("Proses RKS", int(jml.get("Proses RKS", 0)), K.STATUS_WARNA["Proses RKS"], "masih di Rendan",
+        ("Proses RKS", int(jml.get("Proses RKS", 0)), K.STATUS_WARNA["Proses RKS"], "On Progress di Rendan",
          DF[DF["status"] == "Proses RKS"]),
         ("Proses Pengadaan", int(jml.get("Proses Pengadaan", 0)), K.STATUS_WARNA["Proses Pengadaan"],
          f"{proses} total masih proses", DF[DF["status"] == "Proses Pengadaan"]),
         ("Terkontrak", int(jml.get("Terkontrak", 0)), K.STATUS_WARNA["Terkontrak"], persen(jml.get("Terkontrak", 0)),
          DF[DF["status"] == "Terkontrak"]),
-        ("Gagal / Batal / Hold", gbh, K.STATUS_WARNA["Gagal"], persen(gbh), DF[DF["status"].isin(["Gagal", "Batal", "Hold"])]),
+        ("Hold", n_hold, K.STATUS_WARNA["Hold"], "ditunda (On Hold / Others di RKS)", DF[DF["status"] == "Hold"]),
     ]
     baris2 = [
+        ("Gagal / Batal", gb_, K.STATUS_WARNA["Gagal"], persen(gb_), DF[DF["status"].isin(["Gagal", "Batal"])]),
         ("Volume Terkontrak", fmt_angka(vol_kontrak[DF["status"] == "Terkontrak"].sum()), "#B45309", "MT",
          DF[(DF["status"] == "Terkontrak") & vol_kontrak.notna()]),
-        ("Perlu Dicek", n_cek, "#B91C1C", "dikirim ke Laksdan, belum ada kabar", DF[DF["status"] == "Perlu Dicek"]),
+        ("Perlu Dicek", n_cek, "#B91C1C", "belum ada kabar / belum ada di Monitoring RKS", DF[DF["status"] == "Perlu Dicek"]),
         ("Lewat Due Date", len(lewat_due), "#9333EA", "proses pengadaan melewati due date", lewat_due),
     ]
     for baris, kunci in ((baris1, "r1"), (baris2, "r2")):
@@ -345,8 +339,8 @@ def halaman_ringkasan():
         if i is not None:
             rincian_kartu(baris[i][0], baris[i][4])
     if n_cek:
-        st.warning(f"Ada **{n_cek}** pengadaan berstatus **Perlu Dicek** (sudah dikirim ke Laksdan "
-                   "tapi belum ada kabar progresnya). Klik kartu **Perlu Dicek** untuk melihat daftarnya, lalu update "
+        st.warning(f"Ada **{n_cek}** pengadaan berstatus **Perlu Dicek**: sudah dikirim ke Laksdan tapi belum ada "
+                   "kabar progresnya, atau ada di Rencana Pengadaan tapi tidak ada di Monitoring RKS Rendan. Klik kartu **Perlu Dicek** untuk melihat daftarnya, lalu update "
                    "kolom *Progress Pengadaan*-nya.")
 
     if True:

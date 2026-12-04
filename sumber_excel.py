@@ -392,17 +392,28 @@ class Penggabung:
 
     # -- RKS ----------------------------------------------------------------
     def gabung_rks(self, baris):
+        terpakai = set()
         idx = {}
         for r in self.recs:
             idx.setdefault(olah.kunci_nodin(r.get("nomor_nodin_tor")), []).append(r)
         for b in baris:
             k = olah.kunci_nodin(b.get("nomor_nodin_tor"))
             ada = [r for r in idx.get(k, []) if self._sama_rks(r, b)]
+            # satu nodin bisa punya beberapa baris RKS: pasangkan ke data yang belum dipakai baris lain
+            # satu Nodin TOR bisa punya beberapa baris RKS: pasangkan ke data yang belum dipakai baris lain,
+            # utamakan yang Nomor Nodin RKS / volumenya sama
+            ada = [r for r in ada if id(r) not in terpakai]
+            ada.sort(key=lambda r: (olah.kunci_nodin(r.get("nomor_nodin_rks")) != olah.kunci_nodin(b.get("nomor_nodin_rks")),
+                                    not _sama(r.get("volume_pengadaan"), b.get("volume_pengadaan"))))
             if ada:
-                self._isi(ada[0], b, timpa=("status_rks",) if b.get("status_rks") else ())
+                terpakai.add(id(ada[0]))
+                # Monitoring RKS Rendan = sumber utama kolom RKS: nilai terbaru di Excel menimpa yang lama
+                self._isi(ada[0], b, timpa=("status_rks", "pic_rks", "keterangan_rks", "tanggal_nodin_rks",
+                                            "nomor_nodin_rks"))
                 self.log["rks_cocok"] += 1
             else:
                 rec = self._baru(b, "RKS")
+                terpakai.add(id(rec))
                 idx.setdefault(k, []).append(rec)
                 self.log["rks_baru"] += 1
 
@@ -440,8 +451,6 @@ class Penggabung:
                 self._dipakai.add(id(rec))
                 if st_:
                     rec["tahapan"] = st_
-                if b.get("_rencana") and not rec.get("status_rks"):
-                    rec["status_rks"] = "On Progress"
 
     def _cari_rencana(self, b):
         n = olah.kunci_nodin(b.get("nomor_nodin_rks"))

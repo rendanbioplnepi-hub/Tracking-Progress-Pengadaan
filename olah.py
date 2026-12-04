@@ -233,7 +233,19 @@ def hitung_status(r) -> str:
         return "Hold"
     if t or s == "Sent to Laksdan" or teks(r.get("pic_pengadaan")):
         return "Proses Pengadaan"
-    return "Proses RKS"
+    if s == "Lainnya":  # "Others" di Monitoring RKS: ditunda / menunggu, bukan On Progress
+        return "Hold"
+    if belum_ada_rks(r):
+        return "Perlu Dicek"
+    return "Proses RKS"  # On Progress / Need Revision di Monitoring RKS Rendan
+
+
+def belum_ada_rks(r) -> bool:
+    """Data (biasanya dari Rencana Pengadaan) yang tidak ada di Monitoring RKS Rendan:
+    belum ada Nomor Nodin TOR/RKS dan belum ada PIC RKS."""
+    s = teks(r.get("status_rks"))
+    return (s in (None, "On Progress") and not teks(r.get("nomor_nodin_tor")) and not teks(r.get("nomor_nodin_rks"))
+            and not teks(r.get("pic_rks")) and not teks(r.get("nomor_rks")))
 
 
 def tahap_rks(r) -> str:
@@ -247,8 +259,10 @@ def tahap_rks(r) -> str:
     s = teks(r.get("status_rks"))
     if s == "Sent to Laksdan" or teks(r.get("nomor_nodin_rks")):
         return "RKS Selesai"
-    if s in ("Batal", "Hold"):
+    if s in ("Batal", "Hold", "Lainnya"):
         return "RKS Batal/Hold"
+    if belum_ada_rks(r) and not teks(r.get("tahapan")) and not teks(r.get("pic_pengadaan")):
+        return "Belum ada di Monitoring RKS"
     if hitung_status(r) != "Proses RKS":
         return "RKS Selesai"
     return "Masih di Rendan"
@@ -262,7 +276,9 @@ def label_pic_kosong(r, kolom_pic: str) -> str:
             return "(Tanpa PIC · RKS sudah selesai)"
         if tahap == "Masih di Rendan":
             return "(Tanpa PIC · masih di Rendan)"
-        return "(Tanpa PIC · RKS batal/hold)"
+        if tahap == "Belum ada di Monitoring RKS":
+            return "(Tanpa PIC · belum ada di Monitoring RKS)"
+        return "(Tanpa PIC · RKS batal/hold/others)"
     return "(Belum ada PIC)"
 
 

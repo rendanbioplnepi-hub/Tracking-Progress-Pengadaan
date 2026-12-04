@@ -120,6 +120,10 @@ Tabel tidak perlu dibuat manual — website akan membuatnya otomatis saat pertam
   Penunjukan & Pengadaan Langsung 30 hari) — ubah di `konfigurasi.py`.
 
 ## Catatan penting
+- **Setelah mengganti file di GitHub**, cek tulisan *Versi kode* di bawah nama Anda (menu kiri). Kalau belum berubah,
+  buka share.streamlit.io → app Anda → titik tiga (⋮) → **Reboot app**, tunggu 1–2 menit.
+- Upload ulang **Monitoring RKS Rendan** terbaru akan menimpa Status RKS, PIC RKS, Nomor/Tanggal Nodin RKS, dan
+  Keterangan RKS di website sesuai Excel (Excel Monitoring RKS = sumber utama data RKS).
 - Supabase gratis akan **"tidur" kalau 7 hari tidak ada yang membuka website**. Kalau website error
   "gagal terhubung ke database", buka supabase.com → project → klik **Restore project**, tunggu beberapa menit.
 - Website Streamlit juga tidur kalau lama tidak dibuka; klik **"Yes, get this app back up"**.
