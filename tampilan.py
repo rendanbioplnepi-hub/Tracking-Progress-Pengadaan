@@ -85,6 +85,17 @@ html, body, [class*="css"], .stMarkdown, .stText, button, input, textarea, selec
 .kpi .val { font-size: clamp(1.3rem, 1.9vw, 2rem); white-space: nowrap; font-weight: 800; line-height: 1.15; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .kpi .sub { font-size: .8rem; opacity: .85; }
 
+/* kartu yang bisa diklik (st.container key "kk_...") */
+[class*="st-key-kk_"] { position: relative; gap: 0; margin-bottom: 8px; }
+[class*="st-key-kk_"] .kpi { min-height: 132px; margin-bottom: 4px; transition: transform .15s ease, box-shadow .15s ease; }
+[class*="st-key-kk_"] .kpi .klik { font-size: .72rem; margin-top: 6px; background: rgba(255,255,255,.22);
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
+[class*="st-key-kk_"]:hover .kpi { transform: translateY(-3px); box-shadow: 0 12px 26px rgba(0,0,0,.18); }
+[class*="st-key-kk_"] div[data-testid="stElementContainer"]:has(.stButton) {
+  position: absolute; inset: 0; z-index: 2; margin: 0; }
+[class*="st-key-kk_"] .stButton, [class*="st-key-kk_"] .stButton button {
+  width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+
 /* judul bagian */
 .judul-seksi { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.2rem;
   color: #10352A; margin: 22px 0 10px; }
@@ -131,6 +142,22 @@ def kartu(daftar):
         f'<div class="sub">{html.escape(sub or "")}</div></div>'
         for lab, val, w, sub in daftar)
     st.markdown(f'<div class="kpi-grid">{isi}</div>', unsafe_allow_html=True)
+
+
+def kartu_klik(daftar, kunci: str):
+    """Seperti kartu(), tapi tiap kartu bisa diklik. Mengembalikan index kartu yang diklik (atau None)."""
+    diklik = None
+    kolom = st.columns(len(daftar), gap="small")
+    for i, ((lab, val, w, sub), kol) in enumerate(zip(daftar, kolom)):
+        with kol, st.container(key=f"kk_{kunci}_{i}"):
+            st.markdown(
+                f'<div class="kpi" style="background:linear-gradient(135deg,{w} 0%,{_terang(w)} 100%)">'
+                f'<div class="lab">{html.escape(lab)}</div><div class="val">{html.escape(str(val))}</div>'
+                f'<div class="sub">{html.escape(sub or "")}</div><div class="klik">🔍 klik untuk rincian</div></div>',
+                unsafe_allow_html=True)
+            if st.button(f"Rincian {lab}", key=f"kkb_{kunci}_{i}", use_container_width=True):
+                diklik = i
+    return diklik
 
 
 def judul(teks: str, warna: str = "#13906A"):

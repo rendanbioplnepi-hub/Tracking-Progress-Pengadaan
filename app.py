@@ -189,6 +189,76 @@ def fmt_angka(v):
 # ---------------------------------------------------------------------------
 # Halaman: Ringkasan
 # ---------------------------------------------------------------------------
+KOLOM_RINCIAN = ["id", "tahun", "status", "metode", "pltu", "genco", "pekerjaan", "jenis_biomassa", "volume_pengadaan",
+                 "pic_rks", "tanggal_nodin_rks", "pic_pengadaan", "tahapan", "due_date", "hari", "mitra_pemasok",
+                 "volume_kontrak", "tanggal_kontrak", "keterangan_pengadaan"]
+
+
+def kosongkan_teks(t: pd.DataFrame) -> pd.DataFrame:
+    """Sel teks yang kosong ditampilkan kosong (bukan 'None')."""
+    t = t.copy()
+    for k in t.columns:
+        if not (pd.api.types.is_numeric_dtype(t[k]) or pd.api.types.is_datetime64_any_dtype(t[k])):
+            t[k] = t[k].astype(object).where(t[k].notna(), "")
+    return t
+
+
+def rincian_kartu(judul_kartu: str, d: pd.DataFrame):
+    """Jendela pop-up berisi daftar pengadaan di balik angka kartu."""
+    @st.dialog(f"🔍 Rincian: {judul_kartu}", width="large")
+    def _isi():
+        st.caption(f"Filter: {LABEL_FILTER} · **{len(d)} pengadaan**")
+        if d.empty:
+            st.info("Tidak ada pengadaan di sini.")
+            return
+        x = d.copy()
+        x["Metode / Kategori"] = x["metode"].where(x["kategori"] == "Molekul", x["kategori"]).fillna("(Belum diisi)")
+        vol = pd.to_numeric(x["volume_kontrak"], errors="coerce")
+        x["_vol"] = vol.where(x["status"] == "Terkontrak")
+        x["_volp"] = pd.to_numeric(x["volume_pengadaan"], errors="coerce")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("**Per metode**")
+            r = x.groupby("Metode / Kategori").agg(Jumlah=("id", "count"), **{"Vol Pengadaan (MT)": ("_volp", "sum"),
+                                                                               "Vol Terkontrak (MT)": ("_vol", "sum")})
+            if not (x["status"] == "Terkontrak").any():
+                r = r.drop(columns=["Vol Terkontrak (MT)"])
+            r = r.sort_values("Jumlah", ascending=False)
+            r.loc["TOTAL"] = r.sum()
+            st.dataframe(r.style.format({k: fmt_angka for k in r.columns}), use_container_width=True)
+        with c2:
+            kol_pic = "pic_pengadaan" if x["pic_pengadaan"].notna().any() else "pic_rks"
+            st.markdown("**Per PIC Pengadaan**" if kol_pic == "pic_pengadaan" else "**Per PIC RKS** (belum ada PIC Pengadaan)")
+            pic = x.assign(PIC=x[kol_pic].map(olah.pecah_pic)).explode("PIC")
+            pic["PIC"] = pic["PIC"].fillna("(Belum ada PIC)")
+            rp = pic.groupby("PIC").size().sort_values(ascending=False).rename("Jumlah").to_frame()
+            if x["status"].nunique() > 1:
+                rp = rp.join(pd.crosstab(pic["PIC"], pic["status"].map(T.label_status)))
+            st.dataframe(rp, use_container_width=True)
+        cari_r = st.text_input("Cari di daftar ini (PLTU, mitra, PIC…)", key=f"cari_rinci_{judul_kartu}")
+        t = x[[k for k in KOLOM_RINCIAN if k in x.columns]].copy()
+        if cari_r.strip():
+            gab = t.astype(str).agg(" ".join, axis=1).str.lower()
+            t = t[gab.str.contains(cari_r.strip().lower(), regex=False)]
+        urut = ["tanggal_kontrak"] if judul_kartu.startswith(("Terkontrak", "Volume")) else ["tanggal_nodin_rks"]
+        t = t.sort_values(urut + ["id"], ascending=False, na_position="last")
+        t["status"] = t["status"].map(T.label_status)
+        t = kosongkan_teks(t)
+        cfg = {"ID": st.column_config.NumberColumn(format="%d"), "Tahun": st.column_config.NumberColumn(format="%d")}
+        for k in ("tanggal_nodin_rks", "due_date", "tanggal_kontrak"):
+            t[k] = pd.to_datetime(t[k], errors="coerce")
+            cfg[K.LABEL[k]] = st.column_config.DatetimeColumn(format="DD/MM/YYYY")
+        for k in ("volume_pengadaan", "volume_kontrak"):
+            cfg[K.LABEL[k]] = st.column_config.NumberColumn(format="localized")
+        st.dataframe(t.rename(columns=K.LABEL | {"id": "ID", "status": "Status", "hari": "Hari"}), hide_index=True,
+                     use_container_width=True, height=420, column_config=cfg)
+        st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d),
+                           file_name=f"Rincian_{judul_kartu.replace(' ', '_').replace('/', '')}_{date.today():%Y%m%d}.xlsx")
+        if BISA_EDIT:
+            st.caption("Untuk mengubah data, pakai menu **📋 Tracking** atau **✏️ Tambah / Ubah** (cari dengan ID di atas).")
+    _isi()
+
+
 def halaman_ringkasan():
     T.banner("📊 Ringkasan Progress Pengadaan", f"Filter: {LABEL_FILTER} · {len(DF)} pengadaan", "hijau")
     if DF.empty:
@@ -201,17 +271,34 @@ def halaman_ringkasan():
         return f"{x / n:.0%} dari total" if n else ""
     proses = int(jml.get("Proses RKS", 0) + jml.get("Proses Pengadaan", 0))
     gbh = int(jml.get("Gagal", 0) + jml.get("Batal", 0) + jml.get("Hold", 0))
-    T.kartu([
-        ("Total Pengadaan", n, "#0F5C46", LABEL_FILTER),
-        ("Proses RKS", int(jml.get("Proses RKS", 0)), K.STATUS_WARNA["Proses RKS"], "masih di Rendan"),
-        ("Proses Pengadaan", int(jml.get("Proses Pengadaan", 0)), K.STATUS_WARNA["Proses Pengadaan"], f"{proses} total masih proses"),
-        ("Terkontrak", int(jml.get("Terkontrak", 0)), K.STATUS_WARNA["Terkontrak"], persen(jml.get("Terkontrak", 0))),
-        ("Gagal / Batal / Hold", gbh, K.STATUS_WARNA["Gagal"], persen(gbh)),
-        ("Volume Terkontrak", fmt_angka(pd.to_numeric(DF["volume_kontrak"], errors="coerce").sum()), "#B45309", "MT"),
-    ])
-    if jml.get("Perlu Dicek", 0):
-        st.warning(f"Ada **{int(jml['Perlu Dicek'])}** pengadaan berstatus **Perlu Dicek** (sudah dikirim ke Laksdan "
-                   "tapi belum ada kabar progresnya). Silakan update kolom *Progress Pengadaan*-nya.")
+    vol_kontrak = pd.to_numeric(DF["volume_kontrak"], errors="coerce")
+    hari_ini = pd.Timestamp(date.today())
+    lewat_due = DF[(DF["status"] == "Proses Pengadaan") & (pd.to_datetime(DF["due_date"], errors="coerce") < hari_ini)]
+    n_cek = int(jml.get("Perlu Dicek", 0))
+    baris1 = [
+        ("Total Pengadaan", n, "#0F5C46", LABEL_FILTER, DF),
+        ("Proses RKS", int(jml.get("Proses RKS", 0)), K.STATUS_WARNA["Proses RKS"], "masih di Rendan",
+         DF[DF["status"] == "Proses RKS"]),
+        ("Proses Pengadaan", int(jml.get("Proses Pengadaan", 0)), K.STATUS_WARNA["Proses Pengadaan"],
+         f"{proses} total masih proses", DF[DF["status"] == "Proses Pengadaan"]),
+        ("Terkontrak", int(jml.get("Terkontrak", 0)), K.STATUS_WARNA["Terkontrak"], persen(jml.get("Terkontrak", 0)),
+         DF[DF["status"] == "Terkontrak"]),
+        ("Gagal / Batal / Hold", gbh, K.STATUS_WARNA["Gagal"], persen(gbh), DF[DF["status"].isin(["Gagal", "Batal", "Hold"])]),
+    ]
+    baris2 = [
+        ("Volume Terkontrak", fmt_angka(vol_kontrak[DF["status"] == "Terkontrak"].sum()), "#B45309", "MT",
+         DF[(DF["status"] == "Terkontrak") & vol_kontrak.notna()]),
+        ("Perlu Dicek", n_cek, "#B91C1C", "dikirim ke Laksdan, belum ada kabar", DF[DF["status"] == "Perlu Dicek"]),
+        ("Lewat Due Date", len(lewat_due), "#9333EA", "proses pengadaan melewati due date", lewat_due),
+    ]
+    for baris, kunci in ((baris1, "r1"), (baris2, "r2")):
+        i = T.kartu_klik([b[:4] for b in baris], kunci)
+        if i is not None:
+            rincian_kartu(baris[i][0], baris[i][4])
+    if n_cek:
+        st.warning(f"Ada **{n_cek}** pengadaan berstatus **Perlu Dicek** (sudah dikirim ke Laksdan "
+                   "tapi belum ada kabar progresnya). Klik kartu **Perlu Dicek** untuk melihat daftarnya, lalu update "
+                   "kolom *Progress Pengadaan*-nya.")
 
     if True:
         T.judul("Jumlah per metode & status", "#0F5C46")
@@ -249,8 +336,7 @@ def halaman_ringkasan():
         st.dataframe(h, use_container_width=True)
 
     T.judul("⏰ Proses yang sudah lewat due date", "#DC2626")
-    hari_ini = pd.Timestamp(date.today())
-    lewat = DF[(DF["status"] == "Proses Pengadaan") & (pd.to_datetime(DF["due_date"], errors="coerce") < hari_ini)]
+    lewat = lewat_due
     if lewat.empty:
         st.success("Tidak ada pengadaan yang lewat due date. 👍")
     else:
@@ -383,10 +469,7 @@ def halaman_tracking():
             asli = siapkan_editor(bagian, kolom)
             kunci = f"ed_{nama}_{mode}_{versi_data()}"
             if not BISA_EDIT:
-                lihat = asli.drop(columns=["id"], errors="ignore").copy()
-                for k in lihat.columns:
-                    if lihat[k].dtype == object:
-                        lihat[k] = lihat[k].where(lihat[k].notna(), "")
+                lihat = kosongkan_teks(asli.drop(columns=["id"], errors="ignore"))
                 st.dataframe(lihat, column_config=konfigurasi_kolom(asli),
                              hide_index=True, use_container_width=True, height=560)
                 continue
