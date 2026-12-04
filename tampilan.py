@@ -176,6 +176,12 @@ def _terang(hexw: str, f=0.35):
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def _gelap(hexw: str, f=0.35):
+    h = hexw.lstrip("#")
+    r, g, b = (int(int(h[i:i + 2], 16) * (1 - f)) for i in (0, 2, 4))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
 def _tint(hexw: str, alpha=0.18):
     h = hexw.lstrip("#")
     r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
@@ -202,3 +208,42 @@ def warnai_status(df: pd.DataFrame):
     return sty.format(lambda v: f"{v:,.0f}".replace(",", ".") if pd.notna(v) and float(v).is_integer()
                       else (f"{v:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") if pd.notna(v) else "-"),
                       subset=angka)
+
+
+def css_grid() -> dict:
+    """Gaya tabel AgGrid: judul kolom gradasi hijau, baris zebra, badge status berwarna."""
+    css = {
+        ".ag-root-wrapper": {"border": "1px solid #CFE5DA !important", "border-radius": "14px !important",
+                             "overflow": "hidden", "box-shadow": "0 6px 18px rgba(11,93,69,0.10)",
+                             "font-family": "'Plus Jakarta Sans','Segoe UI',sans-serif !important"},
+        ".ag-header": {"background": "linear-gradient(120deg,#0B5D45 0%,#13906A 60%,#2FAE7C 100%) !important",
+                       "border-bottom": "none !important"},
+        ".ag-header-row-column": {"background": "transparent !important"},
+        ".ag-header-cell, .ag-header-cell-label, .ag-header-cell-text, .ag-header-icon, .ag-header-cell .ag-icon":
+            {"color": "#FFFFFF !important", "font-weight": "700 !important", "letter-spacing": "0.2px"},
+        ".ag-header-row-column-filter, .ag-floating-filter":
+            {"background": "#E8F5EF !important"},
+        ".ag-floating-filter .ag-icon": {"color": "#0B5D45 !important"},
+        ".ag-floating-filter input": {"border": "1px solid #BFDCCF !important", "border-radius": "8px !important",
+                                      "background": "#FFFFFF !important"},
+        ".ag-floating-filter input:focus": {"border-color": "#13906A !important",
+                                            "box-shadow": "0 0 0 2px rgba(19,144,106,0.25) !important"},
+        ".ag-row": {"border-bottom": "1px solid #EEF4F1 !important", "font-size": "14px"},
+        ".ag-row-odd": {"background-color": "#F6FBF8 !important"},
+        ".ag-row-even": {"background-color": "#FFFFFF !important"},
+        ".ag-row-hover": {"background-color": "#DFF3E9 !important"},
+        ".ag-row-hover::before": {"background-color": "transparent !important"},
+        ".ag-cell": {"display": "flex", "align-items": "center", "color": "#1F2D27"},
+        ".ag-cell.ag-right-aligned-cell": {"justify-content": "flex-end"},
+        ".ag-pinned-left-cols-container .ag-cell": {"font-weight": "700", "color": "#0B5D45 !important"},
+        ".sel-tebal": {"font-weight": "600 !important", "color": "#0F3D30 !important"},
+        ".sel-status .ag-cell-value, .sel-status": {"overflow": "visible !important"},
+        ".sel-catatan": {"color": "#B91C1C !important", "font-weight": "600 !important"},
+        ".ag-paging-panel, .ag-status-bar": {"background": "#F6FBF8 !important"},
+    }
+    for i, (_, w) in enumerate(K.STATUS_WARNA.items()):
+        css[f".st-{i} .ag-cell-value"] = {
+            "background": f"{_tint(w, 0.16)} !important", "color": f"{_gelap(w)} !important",
+            "border": f"1px solid {_tint(w, 0.45)}", "border-radius": "999px", "padding": "3px 12px",
+            "font-weight": "700", "font-size": "13px", "line-height": "20px", "display": "inline-block"}
+    return css

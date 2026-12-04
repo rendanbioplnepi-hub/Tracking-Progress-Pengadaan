@@ -21,7 +21,7 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
-VERSI_KODE = "4 Des 2026 · v11"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+VERSI_KODE = "4 Des 2026 · v12"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
 
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
@@ -240,7 +240,16 @@ def tabel_filter(t: pd.DataFrame, kunci: str, tinggi: int = 430) -> pd.DataFrame
                                           "lessThan": "Kurang dari", "greaterThan": "Lebih dari",
                                           "notEqual": "Tidak sama dengan", "resetFilter": "Reset",
                                           "noRowsToShow": "Tidak ada data"})
-    hasil = AgGrid(t, gridOptions=gb.build(), height=tinggi, key=kunci, theme="streamlit",
+    if "Status" in t.columns:
+        gb.configure_column("Status", cellClass="sel-status", cellClassRules={
+            f"st-{i}": f"x && x.indexOf({s!r}) >= 0" for i, s in enumerate(K.STATUS_WARNA)})
+    if "Catatan" in t.columns:
+        gb.configure_column("Catatan", cellClassRules={"sel-catatan": "x && x.length > 0"})
+    for k in ("PLTU / Lokasi",):
+        if k in t.columns:
+            gb.configure_column(k, cellClass="sel-tebal")
+    gb.configure_grid_options(rowHeight=42, headerHeight=46, floatingFiltersHeight=40, animateRows=True)
+    hasil = AgGrid(t, gridOptions=gb.build(), height=tinggi, key=kunci, theme="streamlit", custom_css=T.css_grid(),
                    update_on=["filterChanged"], data_return_mode="FILTERED_AND_SORTED",
                    show_toolbar=False, show_search=False, show_download_button=False)
     data = hasil["data"] if hasil is not None and hasil["data"] is not None else t
