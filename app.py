@@ -21,7 +21,7 @@ import olah
 import sumber_excel as S
 import tampilan as T
 
-VERSI_KODE = "8 Des 2026 · v13"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
+VERSI_KODE = "8 Des 2026 · v15"  # dinaikkan setiap ada update kode, untuk cek apakah website sudah memakai kode terbaru
 
 st.set_page_config(page_title="Tracking Pengadaan Biomassa", page_icon="📋", layout="wide")
 T.pasang_gaya()
@@ -325,6 +325,7 @@ KOLOM_TOTAL_NON = ["id", "tahun", "pekerjaan", "jangka_waktu", "mitra_pemasok", 
 
 _JS_PROGRESS_TEKS = """function(p){
   var t = p.value; var s = p.data ? p.data._status : '';
+  if (!t && p.data && p.data._tahap) { return '🔵 ' + p.data._tahap; }
   if (!t) { t = s || ''; }
   var ikon = {'Terkontrak':'✅ ','Gagal':'❌ ','Batal':'❌ ','Hold':'❓ ','Perlu Dicek':'❗ '}[t] || '';
   if (!ikon && s && s !== t) { return t + '  (' + s + ')'; }
@@ -339,13 +340,28 @@ _JS_PROGRESS_WARNA = """function(p){
   return {backgroundColor:'#FFFBEB'};
 }"""
 _JS_DUE_WARNA = """function(p){
-  var n = p.data ? p.data._sisa : null;
-  if (n === null || n === undefined || n === '' || isNaN(n)) return {backgroundColor:'#FFFBEB'};
-  if (n < 0) return {backgroundColor:'#FCA5A5', color:'#7F1D1D', fontWeight:'700'};
-  if (n <= 7) return {backgroundColor:'#FDBA74', color:'#7C2D12', fontWeight:'700'};
-  if (n <= 30) return {backgroundColor:'#FDE68A', color:'#713F12', fontWeight:'600'};
-  return {backgroundColor:'#BBF7D0', color:'#14532D', fontWeight:'600'};
+  var w = p.data ? p.data._due : '';
+  if (w === 'lewat') return {backgroundColor:'#FCA5A5', color:'#7F1D1D', fontWeight:'700'};
+  if (w === 'mendekati') return {backgroundColor:'#FDBA74', color:'#7C2D12', fontWeight:'700'};
+  if (w === 'sedang') return {backgroundColor:'#FDE68A', color:'#713F12', fontWeight:'600'};
+  if (w === 'aman') return {backgroundColor:'#BBF7D0', color:'#14532D', fontWeight:'600'};
+  return {backgroundColor:'#FFFBEB'};
 }"""
+
+
+def warna_due(sisa, metode) -> str | None:
+    """Warna Due Date sesuai target hari metode (PL & Penunjukan 30, Tender Terbatas 60, Tender Terbuka 90):
+    aman = sisa > 50% target · sedang = 20–50% · mendekati = < 20% · lewat = sudah lewat due date."""
+    if sisa is None or pd.isna(sisa):
+        return None
+    target = K.TARGET_HARI.get(olah.teks(metode) or "", 30)
+    if sisa < 0:
+        return "lewat"
+    if sisa < 0.2 * target:
+        return "mendekati"
+    if sisa <= 0.5 * target:
+        return "sedang"
+    return "aman"
 
 
 def _alasan(r) -> str:
@@ -367,8 +383,11 @@ def _alasan(r) -> str:
         ket.insert(0, f"Status RKS di Monitoring RKS Rendan: **{'Others' if r.get('status_rks') == 'Lainnya' else 'Hold'}**.")
     elif st_ == "Batal" and olah.teks(r.get("status_rks")) == "Batal":
         ket.insert(0, "Status RKS di Monitoring RKS Rendan: **Batal**.")
-    if len(ket) == 0:
-        ket.append("_Belum ada keterangan. Isi kolom Keterangan Pengadaan lewat menu ✏️ Tambah / Ubah._")
+    if st_ == "Hold" and not any(k.startswith("Status RKS") for k in ket) and olah.teks(r.get("tahapan")) == "Hold":
+        ket.insert(0, "Progress Pengadaan diisi **Hold**.")
+    if not (olah.teks(r.get("keterangan_pengadaan")) or olah.teks(r.get("keterangan_rks"))) and st_ != "Perlu Dicek":
+        ket.append("_Belum ada keterangan alasannya. Isi kolom Keterangan Pengadaan (bisa langsung diedit di tabel "
+                   "Tracking, atau lewat menu ✏️ Tambah / Ubah)._")
     return "\n\n".join(ket)
 
 
@@ -379,6 +398,13 @@ def _siapkan_tabel_total(x: pd.DataFrame, kolom: list[str]) -> pd.DataFrame:
     t["_sisa"] = [((olah.tanggal(dd) - hari_ini).days if olah.tanggal(dd) and s_ in ("Proses RKS", "Proses Pengadaan")
                    else None) for dd, s_ in zip(x["due_date"], x["status"])]
     t["_sisa"] = pd.to_numeric(t["_sisa"], errors="coerce")
+    # tahap proses pengadaan dari kolom Keterangan (Excel Rencana Pengadaan), kalau Progress belum diisi
+    t["_tahap"] = [("" if olah.teks(th) or s_ != "Proses Pengadaan" else
+                    (olah.teks(ket) or "tahap belum diisi")) for th, s_, ket in
+                   zip(x["tahapan"], x["status"], x["keterangan_pengadaan"])]
+    t["_due"] = [warna_due(n, m) or "" for n, m in zip(t["_sisa"], x["metode"])]
+    t["_alasan"] = [(_alasan(r).replace("**", "").replace("_", "") if r["status"] in ("Gagal", "Batal", "Hold", "Perlu Dicek")
+                     else "") for r in x.to_dict("records")]
     for k in ("tanggal_nodin_rks", "due_date", "tanggal_kontrak"):
         if k in t:
             t[k] = t[k].map(_tgl_teks)
@@ -393,7 +419,7 @@ def _grid_total(t: pd.DataFrame, kunci: str, tinggi: int):
     gb = GridOptionsBuilder.from_dataframe(t)
     gb.configure_default_column(filter="agTextColumnFilter", floatingFilter=True, sortable=True, resizable=True,
                                 minWidth=105, filterParams={"buttons": ["reset"], "maxNumConditions": 1})
-    for k in ("_status", "_sisa"):
+    for k in ("_status", "_sisa", "_due", "_alasan", "_tahap"):
         gb.configure_column(k, hide=True)
     for k in t.columns:
         if k not in ("_sisa",) and pd.api.types.is_numeric_dtype(t[k]):
@@ -416,14 +442,15 @@ def _grid_total(t: pd.DataFrame, kunci: str, tinggi: int):
             gb.configure_column(lab, headerName=f"✏️ {lab}", **kw)
     prog = K.LABEL["tahapan"]
     gb.configure_column(prog, valueFormatter=JsCode(_JS_PROGRESS_TEKS), cellStyle=JsCode(_JS_PROGRESS_WARNA),
-                        editable=BISA_EDIT, headerName=("✏️ " if BISA_EDIT else "") + prog,
-                        filterValueGetter=JsCode("function(p){return p.data['%s'] || p.data._status;}" % prog))
+                        editable=BISA_EDIT, headerName=("✏️ " if BISA_EDIT else "") + prog, tooltipField="_alasan",
+                        filterValueGetter=JsCode("function(p){return p.data['%s'] || p.data._tahap || p.data._status;}" % prog))
     due = K.LABEL["due_date"]
     if due in t.columns:
         gb.configure_column(due, cellStyle=JsCode(_JS_DUE_WARNA), editable=BISA_EDIT,
                             headerName=("✏️ " if BISA_EDIT else "") + due)
     gb.configure_selection("single", use_checkbox=False)
-    gb.configure_grid_options(ensureDomOrder=True, stopEditingWhenCellsLoseFocus=True,
+    gb.configure_grid_options(ensureDomOrder=True, stopEditingWhenCellsLoseFocus=True, tooltipShowDelay=200,
+                              tooltipInteraction=True,
                               localeText={"filterOoo": "Filter…", "contains": "Mengandung", "equals": "Sama dengan",
                                           "notContains": "Tidak mengandung", "blank": "Kosong",
                                           "notBlank": "Tidak kosong", "noRowsToShow": "Tidak ada data"})
@@ -451,8 +478,9 @@ def rincian_total(judul_kartu: str, d: pd.DataFrame):
     st.caption("Ketik di kotak bawah judul kolom untuk memfilter. **Klik satu baris** untuk melihat penjelasannya "
                "(misal kenapa Gagal / Batal / Hold / Perlu Dicek)."
                + (" Kolom berlatar kuning (✏️) bisa diedit dengan **klik 2x**." if BISA_EDIT else ""))
-    st.caption("Due Date: 🟩 aman (> 30 hari) · 🟨 sedang (8–30 hari) · 🟧 mendekati (≤ 7 hari) · 🟥 lewat. "
-               "Progress: ✅ Terkontrak · ❌ Gagal/Batal · ❓ Hold · ❗ Perlu Dicek.")
+    st.caption("Due Date (sesuai target metode: PL & Penunjukan 30 hari, Tender Terbatas 60, Tender Terbuka 90): "
+               "🟩 aman (sisa > 50% target) · 🟨 sedang (20–50%) · 🟧 mendekati (< 20%) · 🟥 lewat. "
+               "Progress: ✅ Terkontrak · ❌ Gagal/Batal · ❓ Hold · ❗ Perlu Dicek (arahkan mouse ke sel untuk penjelasan).")
     perubahan, ids, pilih = {}, set(), None
     for nama, bag, kolom, tinggi in (("🌿 Molekul", mol, KOLOM_TOTAL_MOL, 420),
                                      ("🧾 Non Molekul", non, KOLOM_TOTAL_NON, 300)):
@@ -465,16 +493,16 @@ def rincian_total(judul_kartu: str, d: pd.DataFrame):
         lolos = pd.DataFrame(hasil["data"]) if hasil is not None and hasil["data"] is not None else t
         ids |= set(pd.to_numeric(lolos["ID"], errors="coerce").dropna().astype(int))
         if BISA_EDIT:
-            for k, v in hitung_perubahan(t.drop(columns=["_status", "_sisa"]), lolos, d).items():
+            for k, v in hitung_perubahan(t.drop(columns=["_status", "_sisa", "_due", "_alasan", "_tahap"]), lolos, d).items():
                 perubahan.setdefault(k, {}).update(v)
-        pilih = _baris_terpilih(hasil) or pilih
-    if pilih is not None and pilih in set(d["id"]):
-        r = d[d["id"] == pilih].iloc[0].to_dict()
-        nama_p = " · ".join(str(v) for v in (r.get("pltu") or r.get("pekerjaan"), r.get("jenis_biomassa"),
-                                             r.get("mitra_pemasok") or r.get("calon_penyedia")) if olah.teks(v))
-        with st.container(border=True):
-            st.markdown(f"**ℹ️ Penjelasan #{pilih}** · {nama_p} · {T.label_status(r.get('status'))}")
-            st.markdown(_alasan(r))
+        pilih = _baris_terpilih(hasil)
+        if pilih is not None and pilih in set(d["id"]):  # penjelasan langsung di bawah tabel yang diklik
+            r = d[d["id"] == pilih].iloc[0].to_dict()
+            nama_p = " · ".join(str(v) for v in (r.get("pltu") or r.get("pekerjaan"), r.get("jenis_biomassa"),
+                                                 r.get("mitra_pemasok") or r.get("calon_penyedia")) if olah.teks(v))
+            with st.container(border=True):
+                st.markdown(f"**ℹ️ Penjelasan #{pilih}** · {nama_p} · {T.label_status(r.get('status'))}")
+                st.markdown(_alasan(r))
     tombol_simpan(perubahan, judul_kartu)
     st.caption(f"Filter di samping kiri: {LABEL_FILTER} · **{len(ids)} dari {len(d)} pengadaan** tampil")
     st.download_button("⬇️ Download daftar ini (Excel)", ekspor.buat_excel(d[d["id"].isin(ids)]),
